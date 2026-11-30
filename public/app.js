@@ -446,7 +446,7 @@ function renderCampaigns(){
   const all=Object.values(S.campaigns).sort((a,b)=>(a.date||'9999').localeCompare(b.date||'9999'));
   const t=todayStr(); const endOf=c=>(c.date ? (c.endDate&&c.endDate>c.date?c.endDate:c.date) : (c.adEnd||''));
   const up=all.filter(c=>!endOf(c)||endOf(c)>=t), past=all.filter(c=>endOf(c)&&endOf(c)<t).reverse();
-  let h=`<div class="pagehead"><h1>Campaigns</h1><button class="btn primary" data-action="new-campaign">+ New campaign</button></div>`;
+  let h=`<div class="pagehead"><h1>Campaigns</h1></div>`;
   if(!all.length) return h+`<div class="empty"><img src="/assets/mark-color.svg" alt="">No campaigns yet. Start one for your next event, sermon series or ministry push.</div>`;
   h+=`<div class="sectionlabel">Upcoming · ${up.length}</div>`+(up.length?`<div class="cards">${up.map(campCard).join('')}</div>`:`<div class="empty">Nothing upcoming.</div>`);
   if(past.length) h+=`<div class="sectionlabel">Past · ${past.length}</div><div class="cards">${past.map(campCard).join('')}</div>`;
