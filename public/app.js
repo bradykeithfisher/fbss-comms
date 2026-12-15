@@ -1040,12 +1040,12 @@ const A = {
     const last=gfxPostJobs(d.campaignId||null,d.id).slice(-1)[0]; const o=(last&&last.options)||{};
     const imgs=c ? (c.files||[]).filter(isImgFile).map(f=>f.path) : (d.imagePaths||[]).filter(p=>!isVideo(p));
     const def=o.refs||(c&&c.coverPath&&imgs.includes(c.coverPath)?[c.coverPath]:imgs.slice(0,1));
-    V.modal={type:'gfx-post', id:d.id, refs:def.filter(p=>imgs.includes(p)), shape:o.shape||'feed', style:o.style||'fbss', prompt:''}; render(true); setTimeout(()=>{ const t=document.getElementById('gp-prompt'); if(t) t.focus(); },50); },
+    V.modal={type:'gfx-post', id:d.id, refs:def.filter(p=>imgs.includes(p)), shape:o.shape||'feed', style:imgs.length?'match':(o.style||'fbss'), prompt:''}; render(true); setTimeout(()=>{ const t=document.getElementById('gp-prompt'); if(t) t.focus(); },50); },
   async 'gfx-post-go'(){ const m=V.modal; if(!m||V.busy) return; const d=S.dests[m.id]; if(!d) return; const c=S.campaigns[d.campaignId];
     m.prompt=document.getElementById('gp-prompt').value.trim(); m.shape=document.getElementById('gp-shape').value; m.style=document.getElementById('gp-style').value;
     if(!m.prompt){ toast('Describe what the image should show or say'); document.getElementById('gp-prompt').focus(); return; }
     V.busy=true; render(true);
-    try{ await gfxStart(c?c.id:null,[{kind:'social', options:{post:true, destId:d.id, refs:m.refs.slice(0,4), inspo:(m.inspo||[]).slice(0,INSPO_MAX), shape:m.shape, style:m.style, prompt:m.prompt, text:{title:c?c.title:(d.title||'')}}}]); V.modal=null; toast('Generating the image. It will appear in this post\'s photos in a minute or two.'); }
+    try{ await gfxStart(c?c.id:null,[{kind:'social', options:{post:true, destId:d.id, refs:m.style==='fbss'?[]:m.refs.slice(0,4), inspo:(m.inspo||[]).slice(0,INSPO_MAX), shape:m.shape, style:m.style, prompt:m.prompt, text:{title:c?c.title:(d.title||'')}}}]); V.modal=null; toast('Generating the image. It will appear in this post\'s photos in a minute or two.'); }
     catch(e){ toast(e.message||'Could not start'); }
     V.busy=false; render(true); },
   'inspo-remove'(el){ const m=V.modal; if(!m) return; gfxKeepTyped(); m.inspo=(m.inspo||[]).filter((_,i)=>i!==+el.dataset.i); render(true); },
@@ -1481,7 +1481,7 @@ function renderGfxPost(m){
   // Campaign posts match the campaign's images; one-off posts can match their own photos.
   const imgs=c ? (c.files||[]).filter(f=>isImgFile(f)&&f.w!==-1) : (d.imagePaths||[]).filter(p=>!isVideo(p)).map(p=>({path:p,name:'Photo'}));
   return `<h2 id="m-t">Generate an image</h2><p class="prose" style="margin:0">For this ${esc(channelById(d.channelId).name)} post about ${esc(c?c.title:(d.title||'a one-off post'))}.</p>
-    <div class="field"><label class="lbl" for="gp-style">Style</label><select id="gp-style"><option value="match" ${m.style!=='fbss'?'selected':''}>${imgs.length?'Match the images below':'Let the AI choose'}</option><option value="fbss" ${m.style==='fbss'?'selected':''}>First Baptist style (from our brand guide)</option></select></div>
+    <div class="field"><label class="lbl" for="gp-style">Style</label><select id="gp-style"><option value="match" ${m.style!=='fbss'?'selected':''}>${imgs.length?(c?'Match the campaign graphics below':'Match the photos below'):'Let the AI choose'}</option><option value="fbss" ${m.style==='fbss'?'selected':''}>First Baptist style (brand kit${imgs.length?', ignores the graphics below':''})</option></select></div>
     <div class="field"><span class="lbl">${c?'Match these campaign graphics':'Match these photos'}</span>
       ${imgs.length?`<div class="refpick">${imgs.map(f=>`<label class="ref ${m.refs.includes(f.path)?'on':''}" title="${esc(f.name)}"><input type="checkbox" class="sr" data-gfx-ref="${esc(f.path)}" ${m.refs.includes(f.path)?'checked':''}><img src="${esc(fileUrl(f.path))}" alt="${esc(f.name)}" loading="lazy"></label>`).join('')}</div>
       <span class="small muted">Pick up to 4. The new image uses their lettering, colors and look.</span>`

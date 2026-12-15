@@ -96,13 +96,14 @@ const brandLine = (b: Brand | undefined, before: number) => b && b.refs.length
 function postPrompt(camp: Record<string, string>, opts: Record<string, any>, brand?: Brand) {
   const refs = Array.isArray(opts.refs) && opts.refs.length;
   return [
-    refs ? `The ${(brand && brand.refs.length) || opts._inspo ? 'first ' : ''}attached image${opts.refs.length > 1 ? 's are' : ' is'} this event's existing graphics. Make a new image that clearly belongs to the same set: the same lettering style, colors, imagery and textures.` : '',
+    refs ? `The ${opts._inspo ? 'first ' : ''}attached image${opts.refs.length > 1 ? 's are' : ' is'} this event's existing graphics. Make a new graphic that is unmistakably part of the same set, as if the same designer made it from the same design file: reuse the same background artwork and imagery, the exact same fonts and lettering style for the title, the same color palette, textures, borders and decorative elements. Do not invent a new style, new colors or new fonts. Only change the words and rearrange the layout for the new shape and message.` : '',
     `Create ${POST_SHAPE[opts.shape] || POST_SHAPE.feed} for First Baptist Sulphur Springs, a Baptist church in Sulphur Springs, Texas, to post on social media. Polished, professional church media design.`,
     `Event: ${(opts.text && opts.text.title) || camp.title || 'Church event'}.`,
-    opts.style === 'fbss' ? `Style: ${styleText(brand)}` : '',
+    opts.style === 'fbss' && !refs ? `Style: ${styleText(brand)}` : '',
     inspoLine(refs || 0, Number(opts._inspo || 0)),
     brandLine(brand, (refs || 0) + Number(opts._inspo || 0)),
     `What to make (from the church staff; follow this closely): ${String(opts.prompt || '').slice(0, 1500)}`,
+    refs ? `Any added words (dates, calls to action) use the same type styles as the event graphics.` : '',
     `Spell any words exactly as the staff wrote them. Beyond the words they asked for and the event title, add no other words. No logos or watermarks unless asked.`,
     `Keep words large and readable on a phone, with comfortable margins.`,
     `If people appear, show them from behind, in silhouette or at a distance, with no close-up faces.`,
@@ -169,7 +170,8 @@ export async function makeArt(job: Record<string, any>, camp: Record<string, str
   // Inspiration pictures go with concepts and post images (deliverables follow the chosen concept instead).
   const inspo = (job.kind === 'concept' || opts.post) && Array.isArray(opts.inspo) ? opts.inspo.slice(0, 3).map(String) : [];
   refs.push(...inspo); opts._inspo = inspo.length;
-  const brand = opts.style === 'fbss' && job.kind !== 'background' && brandIn ? { notes: brandIn.notes, refs: brandIn.refs.slice(0, refs.length ? 3 : 6) } : undefined;
+  const matching = opts.post && Array.isArray(opts.refs) && opts.refs.length > 0; // the event graphics set the style
+  const brand = opts.style === 'fbss' && job.kind !== 'background' && !matching && brandIn ? { notes: brandIn.notes, refs: brandIn.refs.slice(0, refs.length ? 3 : 6) } : undefined;
   if (brand) refs.push(...brand.refs);
   const [w, h] = opts.post ? (POST_SIZES[opts.shape] || POST_SIZES.feed) : (SIZES[job.kind] || SIZES.social);
   const req: Record<string, unknown> = {
@@ -183,12 +185,17 @@ export async function makeArt(job: Record<string, any>, camp: Record<string, str
   };
   // With an approved concept or brand images, it's an image edit with those as references.
   if (refs.length) req.images = refs.map((p) => ({ image_url: /^https?:\/\//i.test(p) ? p : publicFileUrl(p) }));
-  const res = await fetch(`https://api.openai.com/v1/images/${refs.length ? 'edits' : 'generations'}`, {
+  // Keep the look of the reference images closely (deliverables and matched post images).
+  if (refs.length && (opts.ref || matching)) req.input_fidelity = 'high';
+  const call = () => fetch(`https://api.openai.com/v1/images/${refs.length ? 'edits' : 'generations'}`, {
     method: 'POST',
     headers: { authorization: 'Bearer ' + OPENAI_KEY(), 'content-type': 'application/json' },
     body: JSON.stringify(req),
   });
-  const data = await res.json().catch(() => ({}));
+  let res = await call();
+  let data = await res.json().catch(() => ({}));
+  // If this model doesn't take input_fidelity, try again without it.
+  if (!res.ok && req.input_fidelity && /input_fidelity/i.test(String(data && data.error && data.error.message))) { delete req.input_fidelity; res = await call(); data = await res.json().catch(() => ({})); }
   if (!res.ok) {
     const msg = (data && data.error && data.error.message) || `OpenAI answered ${res.status}`;
     if (/safety|moderation|rejected/i.test(msg)) throw new Error("OpenAI's safety check rejected this request. Try different artwork ideas.");
