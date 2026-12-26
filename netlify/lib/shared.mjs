@@ -53,6 +53,10 @@ export async function requireUser(req) {
   if (!res.ok) return null;
   const user = await res.json();
   const rows = await db(`profiles?id=eq.${user.id}&select=id,role,full_name,email`);
+  // An account isn't enough: the person has to be on the approved list, with a confirmed email.
+  if (!user.email || !(user.email_confirmed_at || user.confirmed_at)) return null;
+  const ok = await db(`staff_access?email=eq.${encodeURIComponent(user.email.toLowerCase())}&select=email`);
+  if (!ok.length) return null;
   return { ...user, profile: rows[0] || null, isAdmin: rows[0]?.role === 'admin' };
 }
 

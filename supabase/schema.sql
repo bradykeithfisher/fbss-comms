@@ -352,3 +352,63 @@ where coalesce(trim(d.notes), '') <> '' and not exists (select 1 from public.des
 -- Update 14: AI images for one-off social posts (no campaign).
 -- =====================================================================
 alter table public.graphics_jobs alter column campaign_id drop not null;
+
+
+-- ---------------------------------------------------------------------------
+-- Approved staff list (December 2026). Having an account is not enough: only people on this list get in.
+-- Shared with Sermon Notes. Managed in the app under Settings > Team. Safe to run again.
+-- ---------------------------------------------------------------------------
+create table if not exists public.staff_access (
+  email text primary key check (email = lower(btrim(email)) and email like '%_@_%._%'),
+  name text not null default '' check (char_length(name) <= 120),
+  added_by uuid references auth.users(id) on delete set null default auth.uid(),
+  created_at timestamptz not null default now()
+);
+-- The first time only, everyone who already has an account goes on the list.
+insert into public.staff_access (email, name)
+select lower(u.email), coalesce(p.full_name, '') from auth.users u join public.profiles p on p.id = u.id
+where u.email_confirmed_at is not null and not exists (select 1 from public.staff_access)
+on conflict (email) do nothing;
+
+create or replace function public.is_staff() returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from auth.users u join public.staff_access s on s.email = lower(u.email)
+    where u.id = auth.uid() and u.email_confirmed_at is not null);
+$$;
+revoke all on function public.is_staff() from public, anon;
+grant execute on function public.is_staff() to authenticated;
+create or replace function public.is_admin() returns boolean
+language sql stable security definer set search_path = 'public' as $$
+  select public.is_staff() and exists (select 1 from public.profiles where id = auth.uid() and role = 'admin');
+$$;
+
+alter table public.staff_access enable row level security;
+revoke all on public.staff_access from anon, authenticated;
+grant select, insert, delete on public.staff_access to authenticated;
+grant select, insert, update, delete on public.staff_access to service_role;
+drop policy if exists "staff read access list" on public.staff_access;
+create policy "staff read access list" on public.staff_access for select to authenticated using ((select public.is_staff()));
+drop policy if exists "admins add to access list" on public.staff_access;
+create policy "admins add to access list" on public.staff_access for insert to authenticated with check ((select public.is_admin()));
+drop policy if exists "admins remove from access list" on public.staff_access;
+create policy "admins remove from access list" on public.staff_access for delete to authenticated
+  using ((select public.is_admin()) and email <> lower(coalesce(auth.jwt() ->> 'email', '')));
+
+alter policy "staff read profiles" on public.profiles using (id = (select auth.uid()) or (select public.is_staff()));
+alter policy "staff read settings" on public.app_settings using ((select public.is_staff()));
+alter policy "staff update settings" on public.app_settings using ((select public.is_staff())) with check ((select public.is_staff()));
+alter policy "staff all campaigns" on public.campaigns using ((select public.is_staff())) with check ((select public.is_staff()));
+alter policy "staff all destinations" on public.destinations using ((select public.is_staff())) with check ((select public.is_staff()));
+alter policy "staff read requests" on public.requests using ((select public.is_staff()));
+alter policy "staff update requests" on public.requests using ((select public.is_staff())) with check ((select public.is_staff()));
+alter policy "staff read graphics" on public.graphics_jobs using ((select public.is_staff()));
+alter policy "staff add graphics" on public.graphics_jobs with check (status = 'queued' and (select public.is_staff()));
+alter policy "staff update graphics" on public.graphics_jobs using ((select public.is_staff())) with check ((select public.is_staff()));
+alter policy "staff delete graphics" on public.graphics_jobs using ((select public.is_staff()));
+alter policy "staff read comments" on public.destination_comments using ((select public.is_staff()));
+alter policy "staff add own comments" on public.destination_comments with check (author_id = (select auth.uid()) and (select public.is_staff()));
+alter policy "delete own comments or admin" on public.destination_comments using ((select public.is_staff()) and (author_id = (select auth.uid()) or (select public.is_admin())));
+alter policy "staff upload files" on storage.objects with check (bucket_id = 'files' and (select public.is_staff()));
+alter policy "staff update files" on storage.objects using (bucket_id = 'files' and (select public.is_staff()));
+alter policy "staff delete files" on storage.objects using (bucket_id = 'files' and (select public.is_staff()));
+alter policy "staff read files" on storage.objects using (bucket_id = 'files' and (select public.is_staff()));

@@ -207,31 +207,44 @@ async function boot(){
     if(event==='SIGNED_IN' && V.screen!=='app' && V.screen!=='setpw'){ startApp(); }
   });
   const { data } = await sb.auth.getSession(); session = data.session;
-  if(authLinkError){ V.screen='login'; V.authErr = authLinkError.replace(/\+/g,' ') + '. Ask an admin to send a new invite, or use "Forgot password".'; history.replaceState(null,'',location.pathname); render(true); return; }
+  const viaMs = ssTake('cc.ms');
+  if(authLinkError){ V.screen='login'; V.authErr = viaMs ? 'Microsoft sign-in didn\'t finish: '+authLinkError.replace(/\+/g,' ') : authLinkError.replace(/\+/g,' ') + '. Ask an admin to send a new invite, or use "Forgot password".'; history.replaceState(null,'',location.pathname); render(true); return; }
   if(session && (authLinkType==='invite' || authLinkType==='recovery')){ V.screen='setpw'; V.authMode=authLinkType; history.replaceState(null,'',location.pathname); render(true); return; }
   if(session) startApp(); else { V.screen='login'; render(true); }
 }
+window.addEventListener('pageshow', e=>{ if(e.persisted && V.busy && V.screen==='login'){ V.busy=false; render(true); } }); // came back with the Back button
+// A little note to ourselves that survives the trip to Microsoft and back.
+function ssTake(k){ try{ const v=sessionStorage.getItem(k); sessionStorage.removeItem(k); return v; }catch(e){ return null; } }
+let entering=false;
 async function startApp(){
-  if(V.screen==='app') return;
+  if(V.screen==='app'||entering) return;
+  entering=true; const { data:approved, error } = await sb.rpc('is_staff'); entering=false;
+  if(!session) return;
+  if(error){ V.screen='login'; V.authErr='Couldn\'t check your access. Check your connection and refresh.'; render(true); return; }
+  if(!approved){ V.screen='waiting'; render(true); return; } // signed in, but not on the approved list
+  const next=ssTake('cc.next'); if(next && !/^#?$/.test(next) && !/access_token|error/.test(next)) history.replaceState(null,'',location.pathname+next);
   V.screen='app'; route(); render(true);
   await loadAll();
   subscribe();
   api('social').then(s=>{ S.social=s; render(); }).catch(()=>{ S.social={connected:false}; });
 }
-function teardown(){ if(rtChannel){ sb.removeChannel(rtChannel); rtChannel=null; } S.campaigns={}; S.dests={}; S.team={}; S.loaded=false; V.openDest=null; V.modal=null; }
+function teardown(){ if(rtChannel){ sb.removeChannel(rtChannel); rtChannel=null; } S.campaigns={}; S.dests={}; S.team={}; S.people={}; S.access={}; S.loaded=false; V.openDest=null; V.modal=null; }
+// People have accounts; the approved list decides who is on the team. The rest are waiting for an admin.
+function sortPeople(){ S.team={}; S.waiting=[]; for(const m of Object.values(S.people||{})){ if((S.access||{})[m.email.toLowerCase()]) S.team[m.id]=m; else S.waiting.push(m); } }
+const notYetIn = () => { const have=new Set(Object.values(S.people||{}).map(m=>m.email.toLowerCase())); return Object.values(S.access||{}).filter(a=>!have.has(a.email)); };
 async function loadAll(){
-  const [c,d,s,p,rq] = await Promise.all([
+  const [c,d,s,p,rq,ac] = await Promise.all([
     sb.from('campaigns').select('*'), sb.from('destinations').select('*'),
     sb.from('app_settings').select('data').eq('id',1).maybeSingle(), sb.from('profiles').select('id,email,full_name,color,role'),
-    sb.from('requests').select('*').order('created_at',{ascending:false})]);
-  const err = c.error||d.error||s.error||p.error;
+    sb.from('requests').select('*').order('created_at',{ascending:false}), sb.from('staff_access').select('email,name')]);
+  const err = c.error||d.error||s.error||p.error||ac.error;
   S.requests = Object.fromEntries(((rq&&rq.data)||[]).map(r=>[r.id,r]));
   if(err){ toast('Could not load data: '+err.message); }
   const drafts=Object.values(S.campaigns).filter(x=>x._draft); const draftDests=Object.values(S.dests).filter(x=>drafts.some(c=>c.id===x.campaignId));
   S.campaigns = Object.fromEntries((c.data||[]).map(r=>[r.id,rowToCamp(r)]));
   S.dests = Object.fromEntries((d.data||[]).map(r=>[r.id,rowToDest(r)]));
   for(const x of drafts) S.campaigns[x.id]=x; for(const x of draftDests) S.dests[x.id]=x;
-  S.team = Object.fromEntries((p.data||[]).map(r=>[r.id,rowToMember(r)]));
+  S.people = Object.fromEntries((p.data||[]).map(r=>[r.id,rowToMember(r)])); S.access = Object.fromEntries((ac.data||[]).map(r=>[r.email,r])); sortPeople();
   applySettings(s.data && s.data.data);
   S.loaded=true;
   if(V.pendingDest){ const pd=S.dests[V.pendingDest]; if(pd){ if(pd.campaignId){ V.view='campaign'; V.campaignId=pd.campaignId; } else if(pd.date) V.anchor=parseYmd(pd.date); V.openDest=pd.id; } V.pendingDest=null; }
@@ -261,7 +274,7 @@ function subscribe(){
     .on('postgres_changes',{event:'*',schema:'public',table:'requests'}, p=>{ const id=(p.new&&p.new.id)||(p.old&&p.old.id);
       if(p.eventType==='DELETE') delete S.requests[id]; else S.requests[id]=p.new; render(); })
     .on('postgres_changes',{event:'*',schema:'public',table:'profiles'}, p=>{ const id=(p.new&&p.new.id)||(p.old&&p.old.id); if(dirty['p:'+id]) return;
-      if(p.eventType==='DELETE') delete S.team[id]; else S.team[id]=rowToMember(p.new); render(); })
+      if(p.eventType==='DELETE') delete S.people[id]; else S.people[id]=rowToMember(p.new); sortPeople(); render(); })
     .subscribe();
   // catch up after the laptop wakes or the tab comes back
   document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState==='visible' && V.screen==='app' && !Object.keys(dirty).length) loadAll(); });
@@ -286,7 +299,7 @@ function render(force){
   if(V.dragging || (!force && isTyping())){ pendingRender=true; return; }
   pendingRender=false;
   const app=document.getElementById('app'), ov=document.getElementById('overlay');
-  if(V.screen==='login'||V.screen==='setpw'){ app.className=''; app.innerHTML=renderAuth(); ov.innerHTML=''; return; }
+  if(V.screen==='login'||V.screen==='setpw'||V.screen==='waiting'){ app.className=''; app.innerHTML=renderAuth(); ov.innerHTML=''; return; }
   if(V.screen!=='app') return;
   const ae=document.activeElement, fid=ae && ae.id; let sel=null;
   try{ if(fid && typeof ae.selectionStart==='number') sel=[ae.selectionStart, ae.selectionEnd]; }catch(e){}
@@ -315,6 +328,12 @@ function renderAuth(){
       <div class="field"><label class="lbl" for="a-pw">Password</label><input type="password" id="a-pw" autocomplete="new-password" minlength="8" required></div>
       <div class="field"><label class="lbl" for="a-pw2">Confirm password</label><input type="password" id="a-pw2" autocomplete="new-password" minlength="8" required></div>
       <button class="btn primary wide" type="submit" ${V.busy?'disabled':''}>${V.busy?'Saving…':'Save password'}</button></form>`;
+  } else if(V.screen==='waiting'){
+    const who=(session&&session.user&&session.user.email)||'';
+    body = `<h1>Almost there</h1><p class="prose" style="text-align:center">You're signed in as <strong>${esc(who)}</strong>, but an admin needs to approve you first.</p>
+    <p class="small muted" style="text-align:center">Ask an admin to open Settings, then Team, and approve you.</p>
+    <button class="btn primary wide" data-action="check-access" ${V.busy?'disabled':''}>${V.busy?'Checking…':'Check again'}</button>
+    <div style="text-align:center"><button class="linkbtn" data-action="sign-out">Sign in as someone else</button></div>`;
   } else if(V.authMode==='forgot'){
     body = `<h1>Reset password</h1><p class="prose muted" style="text-align:center">We'll email you a link to choose a new password.</p>${msg}
     <form class="stack" data-form="forgot" style="gap:12px"><div class="field"><label class="lbl" for="a-email">Email</label><input type="email" id="a-email" autocomplete="email" value="${esc(V.lastEmail||'')}" required></div>
@@ -322,12 +341,14 @@ function renderAuth(){
     <div style="text-align:center"><button class="linkbtn" data-action="auth-mode" data-mode="login">Back to sign in</button></div>`;
   } else {
     body = `<h1>Staff sign in</h1>${msg}
+    <button class="btn wide msbtn" data-action="ms-sign-in" ${V.busy?'disabled':''}><svg viewBox="0 0 21 21" width="19" height="19" aria-hidden="true"><path fill="#f25022" d="M1 1h9v9H1z"/><path fill="#7fba00" d="M11 1h9v9h-9z"/><path fill="#00a4ef" d="M1 11h9v9H1z"/><path fill="#ffb900" d="M11 11h9v9h-9z"/></svg>Sign in with Microsoft</button>
+    <p class="ordiv"><span>or use a password</span></p>
     <form class="stack" data-form="login" style="gap:12px">
       <div class="field"><label class="lbl" for="a-email">Email</label><input type="email" id="a-email" autocomplete="username" value="${esc(V.lastEmail||'')}" required></div>
       <div class="field"><label class="lbl" for="a-pw">Password</label><input type="password" id="a-pw" autocomplete="current-password" required></div>
-      <button class="btn primary wide" type="submit" ${V.busy?'disabled':''}>${V.busy?'Signing in…':'Sign in'}</button></form>
+      <button class="btn wide" type="submit" ${V.busy?'disabled':''}>${V.busy?'Signing in…':'Sign in'}</button></form>
     <div style="text-align:center"><button class="linkbtn" data-action="auth-mode" data-mode="forgot">Forgot password?</button></div>
-    <p class="small muted" style="text-align:center">New staff get an email invite from an admin.</p>`;
+    <p class="small muted" style="text-align:center">New here? Sign in with your church Microsoft account, then an admin approves you.</p>`;
   }
   return `<div class="auth"><div><div class="authcard"><img class="logo" src="/assets/logo-horizontal.svg" alt="First Baptist Sulphur Springs"><div class="app">Communication Calendar</div>${body}</div>
     <div class="authfoot">For <b>Hopkins County.</b> For <b>the Gospel.</b></div></div></div>`;
@@ -723,12 +744,16 @@ function renderSettings(){
     <div class="row"><button class="btn sm" data-action="add-channel">+ Add destination</button>${s.channels.some(c=>c.kind==='social')?'':'<button class="btn sm dark" data-action="add-social">+ Add Social (Facebook + Instagram)</button>'}</div>
   </section>
   <section class="panel stack"><h2>Team</h2>
+    <p class="sub" style="margin:0">Only the people on this list can open the Communication Calendar and Sermon Notes.</p>
+    ${(S.waiting||[]).length?`<div class="waitbox"><strong>Waiting for approval</strong>${S.waiting.map(t=>`<div class="teamrow noav"><div class="who"><div>${esc(t.name)}</div><div class="small muted">${esc(t.email)}</div></div>${admin?`<button class="btn sm dark" data-action="approve-person" data-id="${esc(t.id)}">Approve</button><button class="btn ghost iconbtn" data-action="remove-member" data-id="${esc(t.id)}" aria-label="Turn away ${esc(t.name)}">✕</button>`:'<span class="small muted">An admin can approve them</span>'}</div>`).join('')}</div>`:''}
     <div>${teamList().map(t=>`<div class="teamrow">${av(t.id,'lg')}<div class="who"><div><strong>${esc(t.name)}</strong>${t.id===(m&&m.id)?' <span class="small muted">(you)</span>':''}</div><div class="small muted">${esc(t.email)}</div></div>
-      ${admin&&t.id!==(m&&m.id)?`<select class="compact" id="role-${esc(t.id)}" data-role="${esc(t.id)}" aria-label="Role for ${esc(t.name)}"><option value="editor" ${t.role==='editor'?'selected':''}>Editor</option><option value="admin" ${t.role==='admin'?'selected':''}>Admin</option></select><button class="btn ghost iconbtn" data-action="remove-member" data-id="${esc(t.id)}" aria-label="Remove ${esc(t.name)}">✕</button>`:`<span class="pill ${t.role==='admin'?'st-posted':'st-draft'}">${t.role==='admin'?'Admin':'Editor'}</span><span></span>`}</div>`).join('')}</div>
+      ${admin&&t.id!==(m&&m.id)?`<select class="compact" id="role-${esc(t.id)}" data-role="${esc(t.id)}" aria-label="Role for ${esc(t.name)}"><option value="editor" ${t.role==='editor'?'selected':''}>Editor</option><option value="admin" ${t.role==='admin'?'selected':''}>Admin</option></select><button class="btn ghost iconbtn" data-action="remove-member" data-id="${esc(t.id)}" aria-label="Remove ${esc(t.name)}">✕</button>`:`<span class="pill ${t.role==='admin'?'st-posted':'st-draft'}">${t.role==='admin'?'Admin':'Editor'}</span><span></span>`}</div>`).join('')}
+      ${notYetIn().map(a=>`<div class="teamrow noav"><div class="who"><div><strong>${esc(a.name||a.email)}</strong></div>${a.name?`<div class="small muted">${esc(a.email)}</div>`:''}<div class="small muted">Approved, hasn't signed in yet</div></div>${admin?`<button class="btn ghost iconbtn" data-action="remove-access" data-email="${esc(a.email)}" aria-label="Remove ${esc(a.name||a.email)}">✕</button>`:''}</div>`).join('')}</div>
     ${admin?`<form class="stack" data-form="invite" style="gap:10px"><div class="grid2"><div class="field"><label class="lbl" for="inv-name">Name</label><input type="text" id="inv-name" autocomplete="off"></div><div class="field"><label class="lbl" for="inv-email">Email</label><input type="email" id="inv-email" autocomplete="off" required></div></div>
-      <div><button class="btn dark" type="submit" ${V.busy?'disabled':''}>${V.busy?'Sending…':'Send invite'}</button></div></form>
-      <p class="small muted" style="margin:0">They'll get an email with a link to choose a password. Admins can invite people, change roles, connect Facebook, and approve or decline requests. Editors can do everything else, including planning requests.</p>`
-      :`<p class="small muted" style="margin:0">Ask an admin to invite new staff.</p>`}
+      <label class="small" style="display:flex;gap:10px;align-items:flex-start"><input type="checkbox" id="inv-pw" style="flex:none;margin-top:3px"><span>They don't have a church Microsoft account, so email them a link to set a password</span></label>
+      <div><button class="btn dark" type="submit" ${V.busy?'disabled':''}>${V.busy?'Adding…':'Approve this person'}</button></div></form>
+      <p class="small muted" style="margin:0">Once approved, they sign in with Microsoft using that email address. Admins can approve and remove people, change roles, connect Facebook, and approve or decline requests. Editors can do everything else, including planning requests.</p>`
+      :`<p class="small muted" style="margin:0">Ask an admin to approve new staff.</p>`}
   </section>
   </div>`;
 }
@@ -1162,8 +1187,14 @@ const A = {
   'remove-channel'(el){ const ch=channelById(el.dataset.id); const n=Object.values(S.dests).filter(d=>d.channelId===ch.id).length;
     confirmBox(`Remove ${ch.name}?`, n?`${n} scheduled item${n===1?'':'s'} use this destination. They stay on their campaigns but show as "Removed destination".`:'It will no longer appear on the calendar.', ()=>{ const s=settings(); s.channels=s.channels.filter(c=>c.id!==ch.id); saveSettings(); }, 'Remove'); },
   'my-color'(el){ const m=me(); if(!m) return; m.color=el.dataset.color; writeKey('p:'+m.id); render(true); },
-  'remove-member'(el){ const t=memberById(el.dataset.id); confirmBox(`Remove ${t.name}?`, 'They will no longer be able to sign in. Anything assigned to them becomes unassigned.', async ()=>{
-      try{ await api('team',{action:'remove', id:t.id}); delete S.team[t.id]; for(const d of Object.values(S.dests)) if(d.assigneeId===t.id) d.assigneeId=''; toast(`${t.name} removed`); }catch(e){ toast(e.message); } render(true); }, 'Remove'); },
+  async 'ms-sign-in'(){ V.busy=true; V.authErr=''; render(true); try{ sessionStorage.setItem('cc.ms','1'); if(location.hash.length>1) sessionStorage.setItem('cc.next',location.hash); }catch(e){}
+    const { error } = await sb.auth.signInWithOAuth({ provider:'azure', options:{ scopes:'email', redirectTo:location.origin+'/' } });
+    if(error){ V.busy=false; V.authErr=error.message; render(true); } },
+  async 'check-access'(){ V.busy=true; render(true); await startApp(); V.busy=false; render(true); if(V.screen==='waiting') toast('Not approved yet'); },
+  async 'approve-person'(el){ const t=S.people[el.dataset.id]; if(!t) return; el.disabled=true; try{ await api('team',{action:'approve', email:t.email, name:t.name}); S.access[t.email.toLowerCase()]={email:t.email.toLowerCase(),name:t.name}; sortPeople(); toast(`${t.name} approved`); }catch(e){ toast(e.message); } render(true); },
+  'remove-access'(el){ const email=el.dataset.email; confirmBox('Remove from the approved list?', `${email} won't be able to get in.`, async ()=>{ try{ await api('team',{action:'remove', email}); delete S.access[email]; toast('Removed'); }catch(e){ toast(e.message); } render(true); }, 'Remove'); },
+  'remove-member'(el){ const t=S.people[el.dataset.id]; confirmBox(`Remove ${t.name}?`, 'They will no longer be able to open the Communication Calendar or Sermon Notes. Anything assigned to them becomes unassigned.', async ()=>{
+      try{ await api('team',{action:'remove', id:t.id}); delete S.people[t.id]; delete S.access[t.email.toLowerCase()]; sortPeople(); for(const d of Object.values(S.dests)) if(d.assigneeId===t.id) d.assigneeId=''; toast(`${t.name} removed`); }catch(e){ toast(e.message); } render(true); }, 'Remove'); },
   'social-disconnect'(){ confirmBox('Disconnect Facebook?', 'Automatic posting stops until an admin connects it again.', async ()=>{ try{ S.social=await api('social',{action:'disconnect'}); toast('Disconnected'); }catch(e){ toast(e.message); } render(true); }, 'Disconnect'); }
 };
 document.addEventListener('click', e=>{
@@ -1272,7 +1303,8 @@ document.addEventListener('submit', async e=>{
   if(f.dataset.form==='change-pw'){ const p1=val('cp-1'), p2=val('cp-2'); if(p1!==p2){ toast('The passwords don\'t match.'); return; }
     const { error } = await sb.auth.updateUser({ password:p1 }); if(error){ toast(error.message); return; } V.modal=null; render(true); toast('Password changed'); return; }
   if(f.dataset.form==='invite'){ const email=val('inv-email').trim(), name=val('inv-name').trim(); V.busy=true; render(true);
-    try{ await api('team',{action:'invite', email, name}); toast(`Invite sent to ${email}`); }catch(err){ toast(err.message); } V.busy=false; render(true); return; }
+    const invite=!!(document.getElementById('inv-pw')||{}).checked;
+    try{ await api('team',{action:'approve', email, name, invite}); S.access[email.toLowerCase()]={email:email.toLowerCase(),name}; sortPeople(); const i=document.getElementById('inv-email'), n=document.getElementById('inv-name'), k=document.getElementById('inv-pw'); if(i) i.value=''; if(n) n.value=''; if(k) k.checked=false; toast(invite?`Approved. A link is on its way to ${email}`:`${name||email} can sign in with Microsoft now`); }catch(err){ toast(err.message); } V.busy=false; render(true); return; }
   if(f.dataset.form==='social'){ const pageId=val('so-page').trim(), token=val('so-token').trim(); V.busy=true; render(true);
     try{ S.social=await api('social',{action:'connect', pageId, token}); toast('Facebook connected'); }catch(err){ toast(err.message); } V.busy=false; render(true); return; }
   if(f.dataset.form==='modal-new-channel'){ const name=val('m-newname').trim(), kind=val('m-newkind'); if(!name){ toast('Type a name for the new destination'); return; }

@@ -34,6 +34,9 @@ a{color:var(--rust)}
 .authfoot b{color:var(--gold);font-weight:600}
 .authmsg{font-size:14px;padding:10px 12px;border-radius:4px;background:color-mix(in srgb,var(--moss) 18%,var(--surface))}
 .authmsg.err{background:color-mix(in srgb,var(--bad) 12%,var(--surface));color:var(--bad)}
+.msbtn{display:flex;align-items:center;justify-content:center;gap:10px;background:#fff;color:#2E343C;border:1px solid #8C8C8C;text-transform:none;letter-spacing:0;font-size:16px}.msbtn svg{flex:none}
+.ordiv{display:flex;align-items:center;gap:12px;font-size:14px;color:#686E75}.ordiv::before,.ordiv::after{content:"";flex:1;border-top:1px solid #CDC3AF}
+.waitbox{border:1px solid var(--gold);border-radius:4px;padding:12px 14px}
 .linkbtn{background:none;border:0;color:var(--rust);text-decoration:underline;cursor:pointer;padding:0;font-size:14px}
 
 /* ---------- header ---------- */
@@ -519,3 +522,6 @@ select.compact{width:auto;padding:7px 9px;font-size:14px}
 .brandkit .photos{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
 .photo.brandimg .use{position:absolute;left:4px;bottom:4px;z-index:1;display:flex;gap:4px;align-items:center;font-size:11px;font-weight:600;background:rgba(255,255,255,.9);border-radius:3px;padding:1px 5px;cursor:pointer}
 .photo.brandimg.off img{opacity:.35;filter:grayscale(1)}
+
+.teamrow.noav{grid-template-columns:minmax(0,1fr) auto auto}
+.waitbox .teamrow:last-child{border-bottom:0;padding-bottom:0}

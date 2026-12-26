@@ -23,7 +23,7 @@ Plan on about an hour for setup. Facebook/Instagram (step 6) can wait until late
 2. When it finishes, open **SQL Editor → New query**. Paste the whole contents of `supabase/schema.sql` and click **Run**. You should see "Success."
 3. Go to **Authentication → Sign In / Providers**:
    - Leave **Email** on.
-   - Turn **off** "Allow new users to sign up." Staff join only by invite.
+   - Leave "Allow new users to sign up" **on**. New staff need it to sign in with Microsoft, and the approved list keeps everyone else out.
 4. Go to **Authentication → URL Configuration**:
    - **Site URL:** `https://comms.fbss.church` (use your Netlify address until the subdomain is live, then come back and change it).
    - **Redirect URLs:** add `https://comms.fbss.church/**` and your Netlify address, like `https://fbss-comms.netlify.app/**`.
@@ -229,7 +229,7 @@ The app works on phones and tablets:
 
 ## 11. Invite your team
 
-Go to **Settings → Team**, enter a name and email, and click **Send invite**. They get an email, click the link, choose a password, and they're in.
+Only people on the **approved list** can open this app or Sermon Notes. Go to **Settings → Team**, enter a name and their church email, and click **Approve this person**. They then sign in with Microsoft. If someone signs in before you approve them, they show up there under **Waiting for approval**. For someone without a church Microsoft account, check the box to email them a link to set a password.
 
 - **Admins** can invite or remove people, change roles, connect Facebook, and approve, decline or delete requests.
 - **Editors** can do everything else.
